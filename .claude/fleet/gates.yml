@@ -1,0 +1,61 @@
+# What a change to the Tailpipe AWS plugin must run and show before an agent's PR counts as done.
+#
+# Left out on purpose:
+# - `GOOS=linux` on lint, which some Go repos set: the plugin links DuckDB through cgo, and a cross
+#   build cannot compile it, so lint would fail to type-check.
+# - Collecting from AWS: it needs real AWS accounts and credentials. The unit tests are the proof.
+
+ci_is_proof: false
+
+never_run:
+  # Releases: a pushed v* tag publishes the plugin to the registry at once
+  - gh workflow run
+  - gh release
+  - git tag
+  - git push --tags
+  - git push origin --tags
+  - git push --follow-tags
+  - git push origin --follow-tags
+  - git push origin v*
+  - git push origin refs/tags*
+  - git push origin HEAD:refs/tags*
+  - git update-ref refs/tags*
+  - goreleaser
+  # Installs into the machine's own tailpipe install (~/.tailpipe)
+  - make
+  - tailpipe plugin install*
+  - tailpipe plugin update*
+  - tailpipe plugin uninstall*
+  # Reads live AWS accounts with the machine's credentials
+  - tailpipe collect*
+  - aws
+  - scripts/mfa.sh
+  - ./scripts/mfa.sh
+  - sh scripts/mfa.sh
+  - bash scripts/mfa.sh
+  # Calls a paid API with the machine's key
+  - python scripts/claude_sql.py
+  - python3 scripts/claude_sql.py
+  - python ./scripts/claude_sql.py
+  - python3 ./scripts/claude_sql.py
+  # Clears caches that every Go checkout on the machine shares
+  - go clean*
+
+checks:
+  build: {run: "go build ./...", cost: 1}
+  unit: {run: "go test -count=1 ./...", cost: 1}
+  lint:
+    run: 'd=$(mktemp -d) && trap ''rm -rf "$d"'' EXIT && GOBIN="$d" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 && "$d/golangci-lint" run --timeout=10m'
+    cost: 1
+
+kinds:
+  go:
+    paths: ["**/*.go", "go.mod", "go.sum", ".golangci.yml"]
+    checks: [build, unit, lint]
+    show: [test]
+  workflows:
+    paths: [".github/**", ".goreleaser.yml", "Makefile", "scripts/**", ".gitignore"]
+    show: [none]
+  docs:
+    paths: ["**/*.md", "docs/**", ".claude/**", "LICENSE"]
+    show: [none]
