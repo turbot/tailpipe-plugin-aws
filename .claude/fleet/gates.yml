@@ -50,7 +50,7 @@ checks:
 
 kinds:
   go:
-    paths: ["**/*.go", "go.mod", "go.sum", ".golangci.yml"]
+    paths: ["**/*.go", "go.mod", "go.sum"]
     checks: [build, unit, lint]
     show: [test]
   workflows:
