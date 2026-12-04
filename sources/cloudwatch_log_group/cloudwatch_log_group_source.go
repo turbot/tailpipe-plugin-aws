@@ -52,7 +52,7 @@ func (s *AwsCloudWatchLogGroupSource) Init(ctx context.Context, params *row_sour
 	// NOTE: set the granularity to be 1 minute
 	// (we actually set a func on our base RowSourceImpl to get the granularity
 	// this is to avoid an initialisation ordering issue when setting artifact source granularity)
-	s.RowSourceImpl.GetGranularityFunc = s.getGranularity
+	s.GetGranularityFunc = s.getGranularity
 
 	// Initialize the base implementation
 	if err := s.RowSourceImpl.Init(ctx, params, opts...); err != nil {
