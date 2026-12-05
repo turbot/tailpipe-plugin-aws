@@ -1,0 +1,4 @@
+# tailpipe-plugin-aws: .github/shipyard.yml on develop (the default branch).
+# A hub plugin holds no key and no `release` environment. Its cut and its record run in the repo; the release gate, the tag,
+# the GitHub Release and the merge-back run centrally from Shipyard, as the hub's release App.
+kind: plugin
