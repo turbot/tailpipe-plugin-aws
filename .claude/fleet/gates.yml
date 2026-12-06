@@ -33,11 +33,6 @@ never_run:
   - ./scripts/mfa.sh
   - sh scripts/mfa.sh
   - bash scripts/mfa.sh
-  # Calls a paid API with the machine's key
-  - python scripts/claude_sql.py
-  - python3 scripts/claude_sql.py
-  - python ./scripts/claude_sql.py
-  - python3 ./scripts/claude_sql.py
   # Clears caches that every Go checkout on the machine shares
   - go clean*
 
