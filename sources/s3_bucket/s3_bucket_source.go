@@ -128,7 +128,7 @@ func (s *AwsS3BucketSource) DownloadArtifact(ctx context.Context, info *types.Ar
 		slog.Error("failed to download artifact", "bucket", s.Config.Bucket, "key", info.Name, "error", err)
 		return fmt.Errorf("%s: failed to download artifact from %s", info.Name, s.Config.Bucket)
 	}
-	defer getObjectOutput.Body.Close()
+	defer func() { _ = getObjectOutput.Body.Close() }()
 
 	// Get the size of the object
 	size := typehelpers.Int64Value(getObjectOutput.ContentLength)
@@ -149,7 +149,7 @@ func (s *AwsS3BucketSource) DownloadArtifact(ctx context.Context, info *types.Ar
 		slog.Error("failed to create file", "bucket", s.Config.Bucket, "key", info.Name, "file", outFile, "error", err)
 		return fmt.Errorf("%s: failed to download artifact from %s", info.Name, s.Config.Bucket)
 	}
-	defer outFile.Close()
+	defer func() { _ = outFile.Close() }()
 
 	// Write the data to the local file
 	_, err = io.Copy(outFile, getObjectOutput.Body)
