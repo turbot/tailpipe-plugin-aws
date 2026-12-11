@@ -23,8 +23,17 @@
     ]
   },
   "chores": {
-    "security-audit": { "off": true },
-    "secret-scan": { "off": true },
-    "dependabot-cant-fix": { "off": true }
+    "security-audit": {
+      "when": "tue week 3",
+      "areas": [
+        "AWS connection, credential and endpoint handling (config/aws_connection.go)",
+        "S3 bucket source: object downloads and local temp files (sources/s3_bucket)",
+        "CloudWatch log group source and its collection state file (sources/cloudwatch_log_group)",
+        "CloudTrail log parsing of untrusted JSON content (tables/cloudtrail_log)",
+        "VPC flow log format parsing (tables/vpc_flow_log)",
+        "caller identity lookup through STS (tables/helpers.go)"
+      ]
+    },
+    "secret-scan": { "off": true }
   }
 }
