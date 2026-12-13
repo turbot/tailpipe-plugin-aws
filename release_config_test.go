@@ -3,11 +3,14 @@ package main
 // These tests guard what makes the release binary static and built with the Go version this repo pins
 // (issue #334): go.mod pins the toolchain, .goreleaser.yml builds with cgo off and follows that pin, and the publish
 // workflow does not ask the shared workflow for a cgo build. The `release build` job in
-// .github/workflows/test-pr.yml checks the binaries themselves.
+// .github/workflows/test-pr.yml checks the binaries themselves. scripts/check-go-latest-patch.sh runs only at release,
+// against go.dev, so TestCheckGoLatestPatchScript tries it here against a fixed release list.
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -262,6 +265,72 @@ jobs:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			expectErr(t, checkPublishWorkflow(tt.src), tt.wantErr)
+		})
+	}
+}
+
+// goReleases is the shape of go.dev/dl/?mode=json: newest first, with release candidates, the first release of a line
+// (go1.26, no patch) and other lines mixed in. go1.26.10 sorts below go1.26.9 as text and above it as a number.
+const goReleases = `[
+  {"version": "go1.27rc1", "stable": false},
+  {"version": "go1.26.12", "stable": true},
+  {"version": "go1.26.11", "stable": true},
+  {"version": "go1.26.10", "stable": true},
+  {"version": "go1.26.9", "stable": true},
+  {"version": "go1.26rc2", "stable": false},
+  {"version": "go1.26", "stable": true},
+  {"version": "go1.25.14", "stable": true}
+]`
+
+func TestCheckGoLatestPatchScript(t *testing.T) {
+	for _, tool := range []string{"bash", "curl", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	script, err := filepath.Abs("scripts/check-go-latest-patch.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	list := filepath.Join(dir, "releases.json")
+	if err := os.WriteFile(list, []byte(goReleases), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.json")
+
+	tests := []struct {
+		name, gomod, listURL, wantErr string
+	}{
+		{"pin is the newest patch", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.12\n", "file://" + list, ""},
+		{"pin is one patch behind", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.11\n", "file://" + list, "newest go1.26 patch is go1.26.12"},
+		{"pin is far behind", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.9\n", "file://" + list, "newest go1.26 patch is go1.26.12"},
+		{"pin is on a line the list lacks", "module x\n\ngo 1.24.0\n\ntoolchain go1.24.5\n", "file://" + list, "lists no go1.24 release"},
+		{"pin is newer than the list", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.13\n", "file://" + list, "newest go1.26 patch is go1.26.12"},
+		{"no toolchain line", "module x\n\ngo 1.26.0\n", "file://" + list, "no 'toolchain goX.Y.Z' line"},
+		{"release list cannot be read", "module x\n\ngo 1.26.0\n\ntoolchain go1.26.12\n", "file://" + missing, "could not read the Go release list"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			work := t.TempDir()
+			if err := os.WriteFile(filepath.Join(work, "go.mod"), []byte(tt.gomod), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", script)
+			cmd.Dir = work
+			cmd.Env = append(os.Environ(), "GO_RELEASES_URL="+tt.listURL, "GO_RELEASES_RETRIES=0")
+			out, err := cmd.CombinedOutput()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("expected the check to pass, got %v: %s", err, out)
+				}
+				return
+			}
+			if err == nil {
+				t.Errorf("expected the check to fail with %q, it passed: %s", tt.wantErr, out)
+			} else if !strings.Contains(string(out), tt.wantErr) {
+				t.Errorf("expected the failure to contain %q, got: %s", tt.wantErr, out)
+			}
 		})
 	}
 }

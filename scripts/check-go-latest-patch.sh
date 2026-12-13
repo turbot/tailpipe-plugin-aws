@@ -5,6 +5,9 @@
 # would turn every open pull request red.
 #
 #   scripts/check-go-latest-patch.sh     (run from the repo root)
+#
+# GO_RELEASES_URL is where the release list is read from (default: go.dev). release_config_test.go sets it to a
+# file of its own, so the check is tried against a fixed list before merge (GO_RELEASES_RETRIES, default 3, is its retries).
 set -euo pipefail
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -13,7 +16,7 @@ pinned=$(sed -n 's/^toolchain \(go[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'
 [ -n "$pinned" ] || fail "go.mod has no 'toolchain goX.Y.Z' line"
 line=${pinned%.*}
 
-releases=$(curl -fsSL --retry 3 --retry-all-errors 'https://go.dev/dl/?mode=json') \
+releases=$(curl -fsSL --retry "${GO_RELEASES_RETRIES:-3}" --retry-all-errors "${GO_RELEASES_URL:-https://go.dev/dl/?mode=json}") \
   || fail "could not read the Go release list from go.dev, so the newest patch is unknown"
 newest=$(printf '%s' "$releases" | jq -r --arg line "$line" \
   '[.[].version | select(startswith($line + "."))] | map(ltrimstr($line + ".") | tonumber) | max // empty | "\($line).\(.)"')
