@@ -1,7 +1,7 @@
 package main
 
 // These tests guard what makes the release binary static and built with the Go version this repo pins
-// (issue #334): go.mod pins the toolchain, .goreleaser.yml builds with cgo off, and the publish
+// (issue #334): go.mod pins the toolchain, .goreleaser.yml builds with cgo off and follows that pin, and the publish
 // workflow does not ask the shared workflow for a cgo build. The `release build` job in
 // .github/workflows/test-pr.yml checks the binaries themselves.
 
@@ -68,8 +68,8 @@ type goreleaserConfig struct {
 	Builds  []goreleaserBuild `yaml:"builds"`
 }
 
-// checkGoreleaser fails unless every build is made with cgo off and nothing asks for an external
-// linker, and linux/amd64 and linux/arm64 are both built.
+// checkGoreleaser fails unless every build is made with cgo off, nothing asks for an external
+// linker, GOTOOLCHAIN follows go.mod's toolchain line, and linux/amd64 and linux/arm64 are both built.
 func checkGoreleaser(src string) error {
 	var cfg goreleaserConfig
 	if err := yaml.Unmarshal([]byte(src), &cfg); err != nil {
@@ -83,9 +83,13 @@ func checkGoreleaser(src string) error {
 	}
 	built := map[string]bool{}
 	for _, b := range cfg.Builds {
-		cgoOff := false
+		cgoOff, toolchainAuto := false, false
 		for _, e := range b.Env {
 			switch {
+			case e == "GOTOOLCHAIN=auto":
+				toolchainAuto = true
+			case strings.HasPrefix(e, "GOTOOLCHAIN="):
+				return fmt.Errorf("build %q sets %s: only auto follows go.mod's toolchain line", b.ID, e)
 			case e == "CGO_ENABLED=0":
 				cgoOff = true
 			case strings.HasPrefix(e, "CGO_ENABLED="):
@@ -96,6 +100,9 @@ func checkGoreleaser(src string) error {
 		}
 		if !cgoOff {
 			return fmt.Errorf("build %q does not set CGO_ENABLED=0 in env: GoReleaser would take cgo from the machine", b.ID)
+		}
+		if !toolchainAuto {
+			return fmt.Errorf("build %q does not set GOTOOLCHAIN=auto in env: actions/setup-go sets GOTOOLCHAIN=local, so the build would ignore go.mod's toolchain line", b.ID)
 		}
 		for _, f := range b.Ldflags {
 			if strings.Contains(f, "-linkmode") || strings.Contains(f, "-extld") {
@@ -195,6 +202,7 @@ builds:
       - arm64
     env:
       - CGO_ENABLED=0
+      - GOTOOLCHAIN=auto
     flags:
       - -tags=netgo
     ldflags:
@@ -207,7 +215,9 @@ func TestCheckGoreleaser(t *testing.T) {
 	}{
 		{"cgo off for every target", "", "", ""},
 		{"cgo turned on", "CGO_ENABLED=0", "CGO_ENABLED=1", "sets CGO_ENABLED=1"},
-		{"cgo left to the machine", "    env:\n      - CGO_ENABLED=0\n", "", "does not set CGO_ENABLED=0"},
+		{"cgo left to the machine", "      - CGO_ENABLED=0\n", "", "does not set CGO_ENABLED=0"},
+		{"toolchain line ignored", "      - GOTOOLCHAIN=auto\n", "", "does not set GOTOOLCHAIN=auto"},
+		{"toolchain forced to the runner's Go", "GOTOOLCHAIN=auto", "GOTOOLCHAIN=local", "only auto follows"},
 		{"a C compiler set", "      - CGO_ENABLED=0\n", "      - CGO_ENABLED=0\n      - CC=aarch64-linux-gnu-gcc\n", "a C compiler"},
 		{"external linker", "-s -w", "-linkmode=external -s -w", "external linker"},
 		{"no linux arm64", "      - amd64\n      - arm64\n", "      - amd64\n", "no build for linux/arm64"},

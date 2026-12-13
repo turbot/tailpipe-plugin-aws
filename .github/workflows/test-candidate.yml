@@ -41,6 +41,17 @@ jobs:
       - name: Test
         run: go test ./...
 
+      # Set Go up as the publish does: at the go line's version, with GOTOOLCHAIN=local (which actions/setup-go sets). The build
+      # reaches go.mod's toolchain line only because .goreleaser.yml sets GOTOOLCHAIN=auto.
+      - name: Read the go line of go.mod
+        id: goline
+        run: echo "version=$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go as the publish does
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ steps.goline.outputs.version }}
+
       # The snapshot is what the tag's publish builds, without publishing it: the plugin is pure Go, so cgo is off and
       # the Linux binaries are static. The two scripts fail the release when a Linux binary is not statically linked or
       # was built with a Go version other than go.mod's toolchain line, or when that version is not the newest patch of its line.
