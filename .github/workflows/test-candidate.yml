@@ -41,18 +41,31 @@ jobs:
       - name: Test
         run: go test ./...
 
-      # The snapshot is what the tag's publish builds, without publishing it. A tailpipe plugin links DuckDB through CGO, so it
-      # builds in the same pinned goreleaser-cross image the shared publish workflow uses.
+      # Set Go up as the publish does: at the go line's version, with GOTOOLCHAIN=local (which actions/setup-go sets). The build
+      # reaches go.mod's toolchain line only because .goreleaser.yml sets GOTOOLCHAIN=auto.
+      - name: Read the go line of go.mod
+        id: goline
+        run: echo "version=$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go as the publish does
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ steps.goline.outputs.version }}
+
+      # The snapshot is what the tag's publish builds, without publishing it: the plugin is pure Go, so cgo is off and
+      # the Linux binaries are static. The two scripts fail the release when a Linux binary is not statically linked or
+      # was built with a Go version other than go.mod's toolchain line, or when that version is not the newest patch of its line.
       - name: Build a snapshot, publishing nothing
-        run: |
-          docker run \
-            --rm \
-            -e CGO_ENABLED=1 \
-            -v /var/run/docker.sock:/var/run/docker.sock \
-            -v "$PWD":/go/src/plugin \
-            -w /go/src/plugin \
-            ghcr.io/goreleaser/goreleaser-cross@sha256:e76ed3b998f05e4599445e674b6190d037e5550ebd60894b8ab9a152e665976c \
-            release --clean --snapshot --skip=publish --skip=validate --timeout=60m
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --clean --snapshot --skip=publish --timeout=60m
+
+      - name: Check the Linux binaries are static and built with the pinned Go version
+        run: scripts/check-release-binaries.sh dist
+
+      - name: Check the pinned Go version is the newest patch of its line
+        run: scripts/check-go-latest-patch.sh
 
       # Every step above failed the job on a failure, so reaching here means the build, the tests and the snapshot passed. The record
       # judges a plugin by this run's `results` artifact. A snapshot makes the checksums file `.goreleaser.yml` names (here
