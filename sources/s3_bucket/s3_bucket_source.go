@@ -119,14 +119,26 @@ func (s *AwsS3BucketSource) DiscoverArtifacts(ctx context.Context) error {
 }
 
 func (s *AwsS3BucketSource) DownloadArtifact(ctx context.Context, info *types.ArtifactInfo) error {
+	localFilePath, size, err := s.downloadToTempDir(ctx, info.Name)
+	if err != nil {
+		return err
+	}
+
+	// notify observers of the downloaded artifact
+	return s.OnArtifactDownloaded(ctx, types.NewDownloadedArtifactInfo(info, localFilePath, size))
+}
+
+// downloadToTempDir writes the object with the given key to its place under s.TempDir and returns
+// the local path and the object's size.
+func (s *AwsS3BucketSource) downloadToTempDir(ctx context.Context, key string) (string, int64, error) {
 	// Get the object from S3
 	getObjectOutput, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: &s.Config.Bucket,
-		Key:    &info.Name,
+		Key:    &key,
 	})
 	if err != nil {
-		slog.Error("failed to download artifact", "bucket", s.Config.Bucket, "key", info.Name, "error", err)
-		return fmt.Errorf("%s: failed to download artifact from %s", info.Name, s.Config.Bucket)
+		slog.Error("failed to download artifact", "bucket", s.Config.Bucket, "key", key, "error", err)
+		return "", 0, fmt.Errorf("%s: failed to download artifact from %s", key, s.Config.Bucket)
 	}
 	defer func() { _ = getObjectOutput.Body.Close() }()
 
@@ -134,32 +146,31 @@ func (s *AwsS3BucketSource) DownloadArtifact(ctx context.Context, info *types.Ar
 	size := typehelpers.Int64Value(getObjectOutput.ContentLength)
 
 	// copy the object data to a temp file
-	localFilePath := path.Join(s.TempDir, info.Name)
+	localFilePath := path.Join(s.TempDir, key)
 	localFileDir := filepath.Dir(localFilePath)
 
 	// ensure the directory exists of the file to write to
 	if err := os.MkdirAll(localFileDir, 0755); err != nil {
-		slog.Error("failed to create directory", "bucket", s.Config.Bucket, "key", info.Name, "dir", localFileDir, "error", err)
-		return fmt.Errorf("%s: failed to download artifact from %s", info.Name, s.Config.Bucket)
+		slog.Error("failed to create directory", "bucket", s.Config.Bucket, "key", key, "dir", localFileDir, "error", err)
+		return "", 0, fmt.Errorf("%s: failed to download artifact from %s", key, s.Config.Bucket)
 	}
 
 	// Create a local file to write the data to
 	outFile, err := os.Create(localFilePath)
 	if err != nil {
-		slog.Error("failed to create file", "bucket", s.Config.Bucket, "key", info.Name, "file", outFile, "error", err)
-		return fmt.Errorf("%s: failed to download artifact from %s", info.Name, s.Config.Bucket)
+		slog.Error("failed to create file", "bucket", s.Config.Bucket, "key", key, "file", localFilePath, "error", err)
+		return "", 0, fmt.Errorf("%s: failed to download artifact from %s", key, s.Config.Bucket)
 	}
 	defer func() { _ = outFile.Close() }()
 
 	// Write the data to the local file
 	_, err = io.Copy(outFile, getObjectOutput.Body)
 	if err != nil {
-		slog.Error("failed to write file content", "bucket", s.Config.Bucket, "key", info.Name, "file", outFile, "error", err)
-		return fmt.Errorf("%s: failed to download artifact from %s", info.Name, s.Config.Bucket)
+		slog.Error("failed to write file content", "bucket", s.Config.Bucket, "key", key, "file", localFilePath, "error", err)
+		return "", 0, fmt.Errorf("%s: failed to download artifact from %s", key, s.Config.Bucket)
 	}
 
-	// notify observers of the downloaded artifact
-	return s.OnArtifactDownloaded(ctx, types.NewDownloadedArtifactInfo(info, localFilePath, size))
+	return localFilePath, size, nil
 }
 
 func (s *AwsS3BucketSource) getClient(ctx context.Context) (*s3.Client, error) {
