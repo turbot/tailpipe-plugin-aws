@@ -1,3 +1,13 @@
+## [0.15.0] - 2026-12-15
+
+### Security
+
+- Updated the indirect dependency klauspost/compress to v1.20.2, which clears a high-severity advisory (GHSA-fpmh-frq8-7rj8). (#337)
+
+### Improvements
+
+- The plugin is now released as a static binary, so it starts on older Linux systems. A config with an unknown field now fails to load. (#335)
+
 ## [0.14.3] - 2026-12-08
 
 - Recompiled plugin with tailpipe-plugin-sdk v0.10.1 and Go 1.26. (#316)
