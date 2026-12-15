@@ -31,7 +31,8 @@ const (
 
 // isolateAwsEnv gives the test its own HOME, shared config files and AWS environment,
 // with static keys in the environment standing in for the machine's default principal.
-func isolateAwsEnv(t *testing.T) {
+// It returns the path of the shared config file.
+func isolateAwsEnv(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -40,6 +41,7 @@ func isolateAwsEnv(t *testing.T) {
 		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL_CLOUDWATCH_LOGS",
 		"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "AWS_CA_BUNDLE", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE",
 		"AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_MAX_ATTEMPTS",
+		"AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT",
 	} {
 		t.Setenv(k, "") // restores the original value when the test ends
 		if err := os.Unsetenv(k); err != nil {
@@ -64,6 +66,7 @@ func isolateAwsEnv(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", defaultAccessKey)
 	t.Setenv("AWS_SECRET_ACCESS_KEY", defaultSecretKey)
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	return configFile
 }
 
 func clientConfig(t *testing.T, c *AwsConnection) *aws.Config {
@@ -241,5 +244,94 @@ func TestGetClientConfiguration_EndpointRequestsSignedByConnectionIdentity(t *te
 				}
 			}
 		})
+	}
+}
+
+// endpointServer stands in for an S3 endpoint and counts the requests it gets.
+type endpointServer struct {
+	*httptest.Server
+	mu   sync.Mutex
+	hits int
+}
+
+func newEndpointServer(t *testing.T) *endpointServer {
+	t.Helper()
+	e := &endpointServer{}
+	e.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		e.hits++
+		e.mu.Unlock()
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><ListAllMyBucketsResult><Buckets></Buckets></ListAllMyBucketsResult>`))
+	}))
+	t.Cleanup(e.Close)
+	return e
+}
+
+func (e *endpointServer) requests() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.hits
+}
+
+func listBuckets(t *testing.T, cfg *aws.Config) {
+	t.Helper()
+	client := s3.NewFromConfig(*cfg, func(o *s3.Options) { o.UsePathStyle = true })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := client.ListBuckets(ctx, &s3.ListBucketsInput{}); err != nil {
+		t.Fatalf("ListBuckets: %v", err)
+	}
+}
+
+// The connection's endpoint goes to every service, ahead of a service-specific endpoint
+// set in the environment or in the profile's services section, as before the fix.
+func TestGetClientConfiguration_EndpointUrlBeatsServiceEndpoint(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, configFile, otherURL string)
+	}{
+		{
+			name: "AWS_ENDPOINT_URL_S3",
+			setup: func(t *testing.T, _, otherURL string) {
+				t.Setenv("AWS_ENDPOINT_URL_S3", otherURL)
+			},
+		},
+		{
+			name: "profile services section",
+			setup: func(t *testing.T, configFile, otherURL string) {
+				cfg := "[profile " + profileName + "]\nservices = other\n\n[services other]\ns3 =\n  endpoint_url = " + otherURL + "\n"
+				if err := os.WriteFile(configFile, []byte(cfg), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configFile := isolateAwsEnv(t)
+			conn, other := newEndpointServer(t), newEndpointServer(t)
+			tt.setup(t, configFile, other.URL)
+
+			listBuckets(t, clientConfig(t, &AwsConnection{Profile: aws.String(profileName), EndpointUrl: aws.String(conn.URL)}))
+
+			if conn.requests() == 0 || other.requests() != 0 {
+				t.Errorf("requests: connection's endpoint got %d, the service-specific one got %d; want all on the connection's", conn.requests(), other.requests())
+			}
+		})
+	}
+}
+
+// Without an endpoint on the connection, the SDK's own service-specific endpoint still applies.
+func TestGetClientConfiguration_NoEndpointUrlKeepsServiceEndpoint(t *testing.T) {
+	isolateAwsEnv(t)
+	other := newEndpointServer(t)
+	t.Setenv("AWS_ENDPOINT_URL_S3", other.URL)
+
+	listBuckets(t, clientConfig(t, &AwsConnection{Profile: aws.String(profileName)}))
+
+	if other.requests() == 0 {
+		t.Error("AWS_ENDPOINT_URL_S3 got no request; want the SDK to use it when the connection sets no endpoint")
 	}
 }

@@ -121,9 +121,20 @@ func (c *AwsConnection) GetClientConfiguration(ctx context.Context, overrideRegi
 	endpointUrl := getConfigOrEnv(c.EndpointUrl, "AWS_ENDPOINT_URL")
 	if endpointUrl != "" {
 		cfg.BaseEndpoint = aws.String(endpointUrl)
+		// keep it ahead of a service-specific endpoint (AWS_ENDPOINT_URL_S3, a
+		// profile's services section), as the endpoint resolver this replaced did
+		cfg.ConfigSources = append([]interface{}{ignoreConfiguredEndpoints{}}, cfg.ConfigSources...)
 	}
 
 	return &cfg, nil
+}
+
+// ignoreConfiguredEndpoints is a config source telling each service client to
+// skip its own configured endpoint, so cfg.BaseEndpoint is the one it uses.
+type ignoreConfiguredEndpoints struct{}
+
+func (ignoreConfiguredEndpoints) GetIgnoreConfiguredEndpoints(context.Context) (bool, bool, error) {
+	return true, true, nil
 }
 
 // Helper function to get value from Config or environment variable
