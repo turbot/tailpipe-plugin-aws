@@ -8,11 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/turbot/tailpipe-plugin-sdk/types"
 )
 
 const fakeObjectBody = "object body"
@@ -71,6 +74,46 @@ func filesUnder(t *testing.T, dir string) []string {
 		t.Fatal(err)
 	}
 	return files
+}
+
+// A key that climbs out of the temp folder is refused, the object is never fetched, and nothing
+// is written anywhere: not outside the temp folder, not inside it.
+func TestDownloadArtifactRefusesKeysThatEscapeTempDir(t *testing.T) {
+	keys := []string{
+		// a top folder, then enough parent segments to leave the temp folder and its parents
+		"export/../../../outside.csv.gz",
+		"export/../../../../../../../../../../../../outside.csv.gz",
+		"export/data/../../../sibling/outside.csv.gz",
+		"../outside.csv.gz",
+		"..",
+		"export/../..",
+		// absolute keys
+		"/outside.csv.gz",
+		"//outside.csv.gz",
+		// a key that is the temp folder itself
+		"export/..",
+		".",
+	}
+
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			s, root, requests := newTestSource(t)
+
+			err := s.DownloadArtifact(context.Background(), &types.ArtifactInfo{Name: key})
+			if err == nil {
+				t.Fatalf("DownloadArtifact(%q) returned no error; want the key refused", key)
+			}
+			if !strings.Contains(err.Error(), "refusing to download artifact") {
+				t.Errorf("DownloadArtifact(%q) error = %q; want it to say the key was refused", key, err)
+			}
+			if got := requests.Load(); got != 0 {
+				t.Errorf("DownloadArtifact(%q) fetched the object %d times; want it refused before the fetch", key, got)
+			}
+			if files := filesUnder(t, root); len(files) != 0 {
+				t.Errorf("DownloadArtifact(%q) wrote %v; want nothing written", key, files)
+			}
+		})
+	}
 }
 
 // Every key that maps inside the temp folder is written exactly where it was before: the key,

@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
@@ -129,8 +129,16 @@ func (s *AwsS3BucketSource) DownloadArtifact(ctx context.Context, info *types.Ar
 }
 
 // downloadToTempDir writes the object with the given key to its place under s.TempDir and returns
-// the local path and the object's size.
+// the local path and the object's size. A key that would land outside s.TempDir is refused before
+// the object is fetched.
 func (s *AwsS3BucketSource) downloadToTempDir(ctx context.Context, key string) (string, int64, error) {
+	// work out where the object goes, refusing any key that climbs out of the temp folder
+	localFilePath, err := localPathForKey(s.TempDir, key)
+	if err != nil {
+		slog.Error("refusing to download artifact", "bucket", s.Config.Bucket, "key", key, "error", err)
+		return "", 0, fmt.Errorf("%s: refusing to download artifact from %s: %w", key, s.Config.Bucket, err)
+	}
+
 	// Get the object from S3
 	getObjectOutput, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: &s.Config.Bucket,
@@ -146,7 +154,6 @@ func (s *AwsS3BucketSource) downloadToTempDir(ctx context.Context, key string) (
 	size := typehelpers.Int64Value(getObjectOutput.ContentLength)
 
 	// copy the object data to a temp file
-	localFilePath := path.Join(s.TempDir, key)
 	localFileDir := filepath.Dir(localFilePath)
 
 	// ensure the directory exists of the file to write to
@@ -171,6 +178,29 @@ func (s *AwsS3BucketSource) downloadToTempDir(ctx context.Context, key string) (
 	}
 
 	return localFilePath, size, nil
+}
+
+// localPathForKey returns the path under tempDir that the object with the given key is written to.
+// An S3 key is any string, so a key that is absolute, or that climbs out of tempDir through
+// parent-directory segments once cleaned, is refused rather than written wherever it points.
+func localPathForKey(tempDir, key string) (string, error) {
+	cleanedKey := filepath.Clean(filepath.FromSlash(key))
+	if filepath.IsAbs(cleanedKey) || filepath.VolumeName(cleanedKey) != "" || escapesDir(cleanedKey) {
+		return "", fmt.Errorf("object key resolves outside the download folder")
+	}
+
+	localFilePath := filepath.Join(tempDir, cleanedKey)
+	rel, err := filepath.Rel(tempDir, localFilePath)
+	if err != nil || rel == "." || escapesDir(rel) {
+		return "", fmt.Errorf("object key resolves outside the download folder")
+	}
+
+	return localFilePath, nil
+}
+
+// escapesDir reports whether a cleaned relative path starts with a parent-directory segment.
+func escapesDir(cleaned string) bool {
+	return cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator))
 }
 
 func (s *AwsS3BucketSource) getClient(ctx context.Context) (*s3.Client, error) {
