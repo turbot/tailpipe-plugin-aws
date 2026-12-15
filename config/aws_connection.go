@@ -116,26 +116,11 @@ func (c *AwsConnection) GetClientConfiguration(ctx context.Context, overrideRegi
 		return retry.AddWithErrorCodes(retryer, additionalErrors...)
 	}
 
-	// custom endpoint
+	// custom endpoint: set it on the config loaded above, so the connection's
+	// profile, credentials and shared HTTP client stay in use
 	endpointUrl := getConfigOrEnv(c.EndpointUrl, "AWS_ENDPOINT_URL")
 	if endpointUrl != "" {
-		//nolint:staticcheck // TODO: update to using newer endpoint resolver
-		customResolver := aws.EndpointResolverWithOptionsFunc(func(service, region string, options ...interface{}) (aws.Endpoint, error) {
-			//nolint:staticcheck
-			return aws.Endpoint{
-				PartitionID:   "aws",
-				URL:           endpointUrl,
-				SigningRegion: region,
-			}, nil
-		})
-		//nolint:staticcheck // TODO: update to using newer endpoint resolver
-		newCfg, err := config.LoadDefaultConfig(ctx, config.WithEndpointResolverWithOptions(customResolver))
-		if err != nil {
-			return nil, fmt.Errorf("error loading AWS config with custom endpoint resolver: %w", err)
-		}
-		newCfg.Retryer = cfg.Retryer
-		newCfg.Region = cfg.Region
-		cfg = newCfg
+		cfg.BaseEndpoint = aws.String(endpointUrl)
 	}
 
 	return &cfg, nil
