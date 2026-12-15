@@ -80,9 +80,10 @@ func filesUnder(t *testing.T, dir string) []string {
 // is written anywhere: not outside the temp folder, not inside it.
 func TestDownloadArtifactRefusesKeysThatEscapeTempDir(t *testing.T) {
 	keys := []string{
-		// a top folder, then enough parent segments to leave the temp folder and its parents
+		// a top folder, then enough parent segments to leave the temp folder and its parents.
+		// Every key here stays inside the test's own folder even without the fix, so a run
+		// against the old code never writes anywhere else on the machine.
 		"export/../../../outside.csv.gz",
-		"export/../../../../../../../../../../../../outside.csv.gz",
 		"export/data/../../../sibling/outside.csv.gz",
 		"../outside.csv.gz",
 		"..",
