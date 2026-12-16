@@ -1,6 +1,6 @@
 # Threat model
 
-This file names what the Tailpipe AWS plugin protects, who can reach its inputs from outside, and the control that holds each boundary, so a review or an audit can check a change against it instead of rebuilding it from the code. Where a control is not in place yet, the row says so and names the issue that tracks it. Update this file in the same change that moves a boundary.
+This file names what the Tailpipe AWS plugin protects, who can reach its inputs from outside, and the control that holds each boundary, so a review or an audit can check a change against it instead of rebuilding it from the code. Update this file in the same change that moves a boundary.
 
 ## What the plugin is
 
@@ -34,7 +34,7 @@ The plugin has no other remote input. It calls S3 and CloudWatch Logs through th
 
 | Boundary | Control | State |
 | --- | --- | --- |
-| S3 object key to a local file path | Every download is meant to land inside the collection temp folder, whatever the key. | **Not held.** `DownloadArtifact` joins the key to the temp folder with `path.Join` and creates the file with no check that the result is still inside it, so a key with `..` segments can resolve outside it. The only thing in the way is the `file_layout` match, which a permissive layout does not stop. Tracked in #341. |
+| S3 object key to a local file path | Every download lands inside the collection temp folder, whatever the key. `localPathForKey` cleans the key and refuses one that is absolute, has a volume name, or climbs out of the folder with `..` segments, before the object is fetched. The refusal is logged and returned as an error for that object. | In place. |
 | Hostile log content | Content is only decoded, never executed or evaluated: into typed structs or maps with `encoding/json` and `encoding/csv`, and split with `strings.Fields`. A CloudTrail or flow-log object that fails to decode is returned as an error for the whole object. | In place. |
 | Requests sent with the connection's credentials | Each client is built from the connection (`GetClientConfiguration`), so every request carries that connection's own profile or keys. An endpoint set by `endpoint_url` or `AWS_ENDPOINT_URL` is applied to that same config, so the connection's profile, credentials and HTTP client stay in use. | In place. |
 | Where credentials are sent | The endpoint is whatever the user's connection or `AWS_ENDPOINT_URL` says. The plugin does not choose or rewrite it. | In place for the case where the user sets nothing: the SDK resolves the real AWS endpoints. A user who sets `endpoint_url` or `AWS_ENDPOINT_URL` sends their credentials there by choice. |
@@ -43,10 +43,6 @@ The plugin has no other remote input. It calls S3 and CloudWatch Logs through th
 | Release secrets | Each is passed only by `shipyard-release.yml`, to `turbot/shipyard-workflows`' `router.yml`. A `push` or `workflow_dispatch` runs only for a person or one of three named bots, and is refused when a bot re-runs it on another actor's behalf. A `pull_request` into `main` or `main-*` and a `pull_request_review` on a PR into them are gated by the base branch. GitHub passes no secrets to a pull request opened from a fork. The shared workflow is generated ("identical in every repo. Do not edit"), so a change to it is made in `turbot/shipyard-workflows`. | In place. |
 | Workflows that run PR code | `test-pr.yml` and `test-candidate.yml` run with `contents: read` and no secret. `registry-publish.yml` runs only on a `v*` tag, with `packages: write` and no secret, and calls a shared workflow pinned to a commit. Third-party actions in these files are pinned to a commit. | In place. |
 | `shipyard-pr.yml` | Runs on `pull_request_target`, `workflow_dispatch` and a PR comment that starts with `/`, with `contents: read`, write scopes on pull requests, issues, statuses and actions, `id-token: write`, and no secret from this repo. Its body lives in `turbot/shipyard-workflows` (`@v0`), so a change to the shared workflow is a change to this boundary. | In place. |
-
-## Known gaps
-
-- S3 downloads can leave the temp folder (#341).
 
 ## Out of scope
 
