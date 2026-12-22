@@ -1,3 +1,10 @@
+## [0.16.0] - 2026-12-22
+
+### Security
+
+- The `aws_s3_bucket` source now skips an S3 object whose key would land outside the collection's temp folder. (#344)
+- A connection with `endpoint_url` now uses its own profile or keys, not the default credentials. FIPS or dual-stack beside a custom endpoint now errors. (#345)
+
 ## [0.15.0] - 2026-12-15
 
 ### Security

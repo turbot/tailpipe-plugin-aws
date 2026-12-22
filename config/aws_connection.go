@@ -116,29 +116,25 @@ func (c *AwsConnection) GetClientConfiguration(ctx context.Context, overrideRegi
 		return retry.AddWithErrorCodes(retryer, additionalErrors...)
 	}
 
-	// custom endpoint
+	// custom endpoint: set it on the config loaded above, so the connection's
+	// profile, credentials and shared HTTP client stay in use
 	endpointUrl := getConfigOrEnv(c.EndpointUrl, "AWS_ENDPOINT_URL")
 	if endpointUrl != "" {
-		//nolint:staticcheck // TODO: update to using newer endpoint resolver
-		customResolver := aws.EndpointResolverWithOptionsFunc(func(service, region string, options ...interface{}) (aws.Endpoint, error) {
-			//nolint:staticcheck
-			return aws.Endpoint{
-				PartitionID:   "aws",
-				URL:           endpointUrl,
-				SigningRegion: region,
-			}, nil
-		})
-		//nolint:staticcheck // TODO: update to using newer endpoint resolver
-		newCfg, err := config.LoadDefaultConfig(ctx, config.WithEndpointResolverWithOptions(customResolver))
-		if err != nil {
-			return nil, fmt.Errorf("error loading AWS config with custom endpoint resolver: %w", err)
-		}
-		newCfg.Retryer = cfg.Retryer
-		newCfg.Region = cfg.Region
-		cfg = newCfg
+		cfg.BaseEndpoint = aws.String(endpointUrl)
+		// keep it ahead of a service-specific endpoint (AWS_ENDPOINT_URL_S3, a
+		// profile's services section), as the endpoint resolver this replaced did
+		cfg.ConfigSources = append([]interface{}{ignoreConfiguredEndpoints{}}, cfg.ConfigSources...)
 	}
 
 	return &cfg, nil
+}
+
+// ignoreConfiguredEndpoints is a config source telling each service client to
+// skip its own configured endpoint, so cfg.BaseEndpoint is the one it uses.
+type ignoreConfiguredEndpoints struct{}
+
+func (ignoreConfiguredEndpoints) GetIgnoreConfiguredEndpoints(context.Context) (bool, bool, error) {
+	return true, true, nil
 }
 
 // Helper function to get value from Config or environment variable
